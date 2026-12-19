@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Finger Run</title>
+<meta name="description" content="A mixed-reality side-scroller you play by walking two fingers in front of your phone camera. Jump bricks and puddles, duck under wires, outrun the street dog.">
+<meta name="theme-color" content="#1b1033">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Desktop visitors: hand off to phone -->
+<section id="desk" class="screen">
+  <h1>Finger<br>Run</h1>
+  <p class="lead">This game uses your phone's camera. Scan to play on your phone.</p>
+  <div id="qr" class="qr" aria-label="QR code to open the game on your phone"></div>
+  <p class="url" id="deskUrl"></p>
+  <button class="btn alt" id="deskPlay">Play here with my webcam</button>
+</section>
+
+<!-- Menu -->
+<section id="menu" class="screen">
+  <h1>Finger<br>Run</h1>
+  <ol class="how">
+    <li><b>Walk</b> two fingers on your knee or a table to run</li>
+    <li><b>Lift both fingers</b> to jump bricks and puddles</li>
+    <li><b>Curl your fingers</b> to duck under wires and crows</li>
+    <li><b>Keep walking.</b> Slow down and the street dog catches you</li>
+  </ol>
+  <div class="opts">
+    <div class="seg" role="group" aria-label="Camera">
+      <span>Camera</span>
+      <button data-cam="environment" aria-pressed="true">Back</button>
+      <button data-cam="user" aria-pressed="false">Front</button>
+    </div>
+    <div class="seg" role="group" aria-label="Run direction">
+      <span>Run</span>
+      <button data-dir="1" aria-pressed="true">Right</button>
+      <button data-dir="-1" aria-pressed="false">Left</button>
+    </div>
+  </div>
+  <p class="tip">Prop the phone low, side-on. Keep your whole hand and wrist in view, in good light.</p>
+  <button class="btn" id="startBtn">Start</button>
+  <p class="status" id="status" aria-live="polite"></p>
+</section>
+
+<!-- Game over -->
+<section id="over" class="screen">
+  <h2 id="overTitle">The dog got you</h2>
+  <div class="stats">
+    <div><b id="oDist">0</b><span>metres</span></div>
+    <div><b id="oChai">0</b><span>chai</span></div>
+    <div><b id="oBest">0</b><span>best</span></div>
+  </div>
+  <button class="btn" id="againBtn">Run again</button>
+  <button class="btn alt" id="menuBtn">Menu</button>
+</section>
+
+<!-- Game -->
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="cv"></canvas>
+<div id="hud" hidden>
+  <div class="pill" id="hDist">0 m</div>
+  <div class="dogbar" aria-label="Distance to the dog"><span>Dog</span><i><em id="hDog"></em></i></div>
+  <div class="pill" id="hChai">Chai 0</div>
+</div>
+<div id="msg" aria-live="polite"></div>
+<button id="dbgBtn" hidden>Debug</button>
+<pre id="dbg" hidden></pre>
+
+<script src="vendor/qrcode.js"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
