@@ -28,6 +28,15 @@ const avg = (...p) => ({ x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.redu
 // Analytics hook: works with Vercel Web Analytics (window.va) or any tracker you add.
 const track = (name, data) => { try { window.va?.("event", { name, data }); } catch (e) {} };
 
+// On-screen error bar so phone bugs can be seen without devtools
+function showErr(t) {
+  let b = document.getElementById("frErr");
+  if (!b) { b = document.createElement("div"); b.id = "frErr"; b.style.cssText = "position:fixed;left:8px;right:8px;bottom:60px;z-index:99;background:#c0122f;color:#fff;font:13px/1.35 ui-monospace,monospace;padding:8px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word"; document.body.appendChild(b); }
+  b.textContent = "Error: " + t;
+}
+addEventListener("error", e => showErr((e.message || e.error) + (e.filename ? "\n" + e.filename.split("/").pop() + ":" + e.lineno : "")));
+addEventListener("unhandledrejection", e => showErr(e.reason?.message || e.reason));
+
 // ---------- Device check + screens ----------
 const ua = navigator.userAgent;
 const isMobile = /Android|iPhone|iPod|iPad|Mobile|Silk|Kindle/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
@@ -89,8 +98,8 @@ async function loadTracker() {
     runningMode: "VIDEO", numHands: 1,
     minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
   });
-  try { landmarker = await HandLandmarker.createFromOptions(fs, opts("GPU")); }
-  catch (e) { landmarker = await HandLandmarker.createFromOptions(fs, opts("CPU")); }
+  try { landmarker = await HandLandmarker.createFromOptions(fs, opts("GPU")); dbg.delegate = "GPU"; }
+  catch (e) { landmarker = await HandLandmarker.createFromOptions(fs, opts("CPU")); dbg.delegate = "CPU (GPU failed: " + (e?.message || e) + ")"; }
 }
 
 async function openCam() {
@@ -486,7 +495,7 @@ function hud() {
   const pct = Math.max(0, Math.min(1, gap / TUNE.gapMax));
   const e = $("hDog"); e.style.width = (pct * 100).toFixed(0) + "%"; e.classList.toggle("near", pct < 0.3);
   if (debugOn) $("frDebug").textContent =
-    `hand ${hand ? "yes" : "no"}  state ${state}\nstep d ${dbg.d ?? "-"}  (±${TUNE.stepThresh})\ncadence ${cadence.toFixed(1)}/s  speed ${speed.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
+    `tracker ${SIM ? "sim" : dbg.delegate || "-"}  video ${video.readyState} ${video.videoWidth}x${video.videoHeight}  frames ${dbg.frames || 0}\n${dbg.detectErr ? "detectErr " + dbg.detectErr + "\n" : ""}hand ${hand ? "yes" : "no"}  state ${state}\nstep d ${dbg.d ?? "-"}  (±${TUNE.stepThresh})\ncadence ${cadence.toFixed(1)}/s  speed ${speed.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
 }
 let debugOn = params.has("debug");
 $("frDebugBtn").onclick = () => { debugOn = !debugOn; $("frDebug").hidden = !debugOn; };
@@ -532,10 +541,11 @@ function loop() {
   if (SIM) hand = simHand(now);
   else if (landmarker && video.readyState >= 2 && video.currentTime !== lastVT) {
     lastVT = video.currentTime;
-    try { readHand(landmarker.detectForVideo(video, now)); } catch (e) { hand = null; }
+    try { readHand(landmarker.detectForVideo(video, now)); dbg.frames = (dbg.frames || 0) + 1; }
+    catch (e) { hand = null; dbg.detectErr = String(e?.message || e); if (!dbg.shownDetect) { dbg.shownDetect = 1; showErr("tracking: " + dbg.detectErr); } }
   }
-  update(dt, now);
-  draw(now);
+  try { update(dt, now); draw(now); }
+  catch (e) { if (!dbg.shownLoop) { dbg.shownLoop = 1; showErr("game loop: " + (e?.message || e) + "\n" + String(e?.stack || "").split("\n").slice(1, 3).join("\n")); } }
   if ((frame++ & 3) === 0) hud();
 }
 
