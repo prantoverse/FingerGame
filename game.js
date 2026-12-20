@@ -16,6 +16,8 @@ const TUNE = {
   speedPerStep: 0.85,   // world speed (hand units / s) per step/s
   maxSpeed: 4.2,
   calibSteps: 6,        // steps needed before countdown
+  beltY: 0.7,           // treadmill belt height on screen (fraction of screen height)
+  handMin: 0.08, handMax: 0.3, // good hand size (wrist→knuckle as fraction of screen height)
   lostPause: 0.4,       // seconds without a hand before pausing
   duckRatio: 0.78,      // wire/crow bottom sits at this fraction of your standing knuckle height
   dogGrace: 5, dogStart: 0.6, dogRamp: 0.03, dogMax: 3.4, gapMax: 8, gapStart: 6, hitPenalty: 2.2,
@@ -164,12 +166,14 @@ let knuck = null, standK = 0.8, standSamples = [], ext = 1, handX = 0;
 let speed = 0, elapsed = 0, gap = 0, scroll = 0, meters = 0, chai = 0, travel = 0, nextAt = 3;
 let hits = 0, msgHold = 0, obs = [], fx = [], inv = 0, shake = 0, countdown = 0, calibCount = 0, prevT = 0, lastVT = -1, frame = 0;
 const dbg = {};
+let groundLocked = false, zoneOK = false, zoneHint = "";
 let stepStat = { n: 0, mx: 0, my: 0, xx: 0, xy: 0, yy: 0, ex: 1, ey: 0 };
 
 function begin() {
   show(null);
   $("hud").hidden = false; $("frDebugBtn").hidden = false;
   stepStat = { n: 0, mx: 0, my: 0, xx: 0, xy: 0, yy: 0, ex: 1, ey: 0 };
+  groundLocked = false; zoneOK = false;
   state = "calib"; hand = null; hs = 0; ground = null; phase = 0; steps = []; cadence = 0; lost = 0;
   standSamples = []; standK = 0.8; speed = 0; elapsed = 0; gap = TUNE.gapStart; scroll = 0; meters = 0;
   chai = 0; hits = 0; travel = 0; nextAt = 3; obs = []; fx = []; inv = 0; shake = 0; calibCount = 0; prevT = 0;
@@ -178,7 +182,7 @@ function begin() {
 
 function onStep(now) {
   steps.push(now);
-  if (state === "calib") calibCount++;
+  if (state === "calib" && zoneOK) calibCount++;
 }
 
 function readHand(res) {
@@ -199,7 +203,8 @@ function senseHand(now) {
   const iT = P[8], mT = P[12];
   const low = Math.max(iT.y, mT.y);
   if (ground == null) ground = low;
-  else ground += (low - ground) * (low > ground ? 0.35 : 0.004);
+  else if (!groundLocked) ground += (low - ground) * (low > ground ? 0.35 : 0.004);
+  else if (Math.abs(low - ground) < 0.35 * hs) ground += (low - ground) * 0.002; // belt stays put, tiny drift only
   // Angle-independent step detector: the vector between the two fingertips swings back and
   // forth as you walk. Track its recent mean + covariance, find the main swing axis (PCA),
   // and count a step each time it crosses an adaptive threshold on that axis.
@@ -272,21 +277,41 @@ function headPos() {
   return { x: knuck.x, y: knuck.y - 0.22 * hs, r: 0.3 * hs };
 }
 
+// ---------- Hand zone (where your hand should be) ----------
+function zone() {
+  const w = Math.min(W * 0.66, 360), h = Math.min(H * 0.36, 320), belt = H * TUNE.beltY;
+  return { x: W / 2 - w / 2, y: belt - h, w, h, belt };
+}
+function checkZone() {
+  if (!hand) { zoneOK = false; zoneHint = "Show your hand"; return; }
+  const z = zone(), low = Math.max(hand[8].y, hand[12].y), r = hs / H;
+  zoneOK = false;
+  if (handX < z.x) zoneHint = "Move your hand right →";
+  else if (handX > z.x + z.w) zoneHint = "← Move your hand left";
+  else if (r < TUNE.handMin) zoneHint = "Move the phone closer";
+  else if (r > TUNE.handMax) zoneHint = "Move the phone back";
+  else if (low < z.belt - z.h * 0.3) zoneHint = "Lower your fingertips to the belt ↓";
+  else if (low > z.belt + H * 0.1) zoneHint = "Raise your hand to the belt ↑";
+  else { zoneOK = true; zoneHint = ""; }
+}
+
 // ---------- Update ----------
 function update(dt, now) {
   steps = steps.filter(s => now - s < TUNE.cadenceWindow * 1000);
   cadence = steps.length / TUNE.cadenceWindow;
   if (hand) { lost = 0; senseHand(now); } else lost += dt;
+  checkZone();
 
   if (state === "calib") {
-    if (!hand) msg("Show your hand", "Two fingers down, like legs. Whole hand and wrist in view.");
+    if (!hand) msg("Show your hand", "Fit it in the box: two fingers down like legs, fingertips on the belt");
+    else if (!zoneOK) msg(zoneHint, "Fit your hand in the box, fingertips on the belt");
     else {
-      msg(`Walk your fingers\n${"●".repeat(Math.min(calibCount, TUNE.calibSteps))}${"○".repeat(Math.max(0, TUNE.calibSteps - calibCount))}`, "Walk on the spot, on your knee or a table");
+      msg(`Walk your fingers\n${"●".repeat(Math.min(calibCount, TUNE.calibSteps))}${"○".repeat(Math.max(0, TUNE.calibSteps - calibCount))}`, "Walk on the belt, on the spot");
       if (knuck) { standSamples.push((ground - knuck.y) / hs); if (standSamples.length > 90) standSamples.shift(); }
       if (calibCount >= TUNE.calibSteps) {
         const s = [...standSamples].sort((a, b) => a - b);
         standK = Math.min(1.3, Math.max(0.45, s[Math.floor(s.length / 2)] || 0.8));
-        state = "count"; countdown = 3; beep(520, 0.1);
+        state = "count"; countdown = 3; groundLocked = true; beep(520, 0.1);
       }
     }
     return;
@@ -305,7 +330,10 @@ function update(dt, now) {
 
   if (lost > TUNE.lostPause) { msg("Hand lost", "Bring your fingers back into view"); msgHold = 0; return; }
   if (!hand) return;
-  if (msgHold > 0) msgHold -= dt; else msg("");
+  if (msgHold > 0) msgHold -= dt;
+  else if (!zoneOK && (handX < zone().x || handX > zone().x + zone().w)) msg(zoneHint);
+  else if (elapsed > 3 && speed < 0.5) msg("Keep walking!", "The belt only moves when your fingers walk");
+  else msg("");
 
   elapsed += dt;
   const target = Math.min(TUNE.maxSpeed, cadence * TUNE.speedPerStep);
@@ -364,15 +392,8 @@ function draw(now) {
   }
   ctx.fillStyle = "rgba(27,16,51,.18)"; ctx.fillRect(0, 0, W, H);
 
-  const g = ground ?? H * 0.72, u = hs || H * 0.18;
-  // road below the ground line
-  const grd = ctx.createLinearGradient(0, g, 0, H);
-  grd.addColorStop(0, "rgba(27,16,51,.15)"); grd.addColorStop(1, "rgba(27,16,51,.7)");
-  ctx.fillStyle = grd; ctx.fillRect(0, g, W, H - g);
-  ctx.fillStyle = C.yel; ctx.fillRect(0, g - 2, W, 4);
-  const dash = u * 0.6, off = ((scroll * settings.dir) % (dash * 2) + dash * 2) % (dash * 2);
-  ctx.fillStyle = C.pink;
-  for (let x = -off - dash * 2; x < W + dash * 2; x += dash * 2) ctx.fillRect(x, g + 6, dash, 4);
+  const u = hs || H * 0.15, g = groundLocked && ground != null ? ground : zone().belt;
+  drawBelt(g, u);
 
   if (ground != null && hs) {
     for (const o of obs) drawObs(o, now);
@@ -380,11 +401,57 @@ function draw(now) {
   }
   if (SIM && hand) drawSimHand();
   if (hand && hs) drawRunner(now);
+  drawZone(state === "calib" || state === "count" || !zoneOK);
   for (const f of fx) {
     ctx.globalAlpha = 1 - f.t / 0.9; ctx.fillStyle = C.yel; ctx.font = `800 ${Math.round(u * 0.28)}px "Baloo 2",sans-serif`;
     ctx.textAlign = "center"; ctx.fillText(f.txt, f.x, f.y - f.t * 40); ctx.globalAlpha = 1;
   }
   if (debugOn && hand) drawDebug();
+  ctx.restore();
+}
+
+// Treadmill belt: slats scroll backwards under your fingers at your walking speed
+function drawBelt(g, u) {
+  const bh = Math.max(18, u * 0.34), d = settings.dir;
+  const grd = ctx.createLinearGradient(0, g + bh, 0, H);
+  grd.addColorStop(0, "rgba(12,8,32,.75)"); grd.addColorStop(1, "rgba(12,8,32,.35)");
+  ctx.fillStyle = grd; ctx.fillRect(0, g + bh, W, H - g - bh);
+  ctx.fillStyle = "rgba(24,16,48,.88)"; ctx.fillRect(0, g, W, bh);
+  const sp = bh * 1.1, off = ((scroll * d) % sp + sp) % sp;
+  ctx.fillStyle = "rgba(255,255,255,.14)";
+  for (let x = -off - sp; x < W + sp; x += sp) ctx.fillRect(x, g + 4, sp * 0.42, bh - 8);
+  if (speed > 0.15) {
+    const cs = sp * 4, co = ((scroll * d) % cs + cs) % cs, a = d * bh * 0.22;
+    ctx.strokeStyle = "rgba(255,212,0,.7)"; ctx.lineWidth = 3; ctx.lineCap = "round";
+    for (let x = -co - cs; x < W + cs; x += cs) {
+      ctx.beginPath(); ctx.moveTo(x + a, g + bh * 0.25); ctx.lineTo(x - a, g + bh * 0.5); ctx.lineTo(x + a, g + bh * 0.75); ctx.stroke();
+    }
+  }
+  ctx.fillStyle = C.yel; ctx.fillRect(0, g - 2, W, 4);
+  ctx.fillStyle = "#0c0820"; ctx.fillRect(0, g + bh, W, 6);
+  // rollers
+  ctx.fillStyle = "#3d2f66";
+  for (const x of [bh * 0.6, W - bh * 0.6]) { ctx.beginPath(); ctx.arc(x, g + bh / 2, bh * 0.42, 0, Math.PI * 2); ctx.fill(); }
+  if (state === "run") {
+    ctx.fillStyle = C.yel; ctx.font = `800 ${Math.round(Math.max(13, bh * 0.5))}px "Baloo 2",sans-serif`;
+    ctx.textAlign = "center"; ctx.fillText(`${(speed * 1.6).toFixed(1)} km/h`, W / 2, g + bh + Math.max(22, bh * 0.9));
+  }
+}
+
+// Target box showing where the hand goes; bright while calibrating or when the hand drifts out
+function drawZone(strong) {
+  const z = zone(), col = zoneOK ? C.teal : "#ffffff", L = Math.min(34, z.w * 0.15);
+  ctx.save();
+  ctx.globalAlpha = strong ? 0.95 : 0.3; ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.lineCap = "round";
+  const cs = [[z.x, z.y, 1, 1], [z.x + z.w, z.y, -1, 1], [z.x, z.belt, 1, -1], [z.x + z.w, z.belt, -1, -1]];
+  for (const [x, y, sx, sy] of cs) { ctx.beginPath(); ctx.moveTo(x, y + sy * L); ctx.lineTo(x, y); ctx.lineTo(x + sx * L, y); ctx.stroke(); }
+  if (strong && !zoneOK) {
+    // ghost hand: two finger-legs standing on the belt
+    const cx = z.x + z.w / 2, k = { x: cx, y: z.belt - z.h * 0.5 }, fw = Math.max(10, z.w * 0.07);
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = "#fff"; ctx.lineWidth = fw;
+    ctx.beginPath(); ctx.moveTo(k.x, k.y); ctx.lineTo(cx - z.w * 0.12, z.belt - fw / 2); ctx.moveTo(k.x, k.y); ctx.lineTo(cx + z.w * 0.1, z.belt - fw / 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(k.x + settings.dir * -z.w * 0.08, k.y - z.h * 0.08, z.w * 0.2, z.h * 0.13, -0.3 * settings.dir, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -525,7 +592,7 @@ $("frDebug").hidden = !debugOn;
 
 // ---------- Sim mode (?sim): a fake hand that walks, jumps and ducks on its own ----------
 function simHand(now) {
-  const t = now / 1000, gy = H * 0.72, u = H * 0.17, cx = W * 0.5;
+  const t = now / 1000, gy = H * TUNE.beltY, u = H * 0.17, cx = W * 0.5;
   let lift = 0, duck = 0;
   for (const o of obs) {
     const r = rectOf(o), dx = settings.dir > 0 ? r.x - cx : cx - (r.x + r.w);
