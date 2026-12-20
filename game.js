@@ -18,7 +18,8 @@ const TUNE = {
   dogStart: 1.1, dogRamp: 0.025, dogMax: 3.4, gapMax: 8, gapStart: 6, hitPenalty: 2.2,
 };
 
-const $ = id => document.getElementById(id);
+const NOEL = { style: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, appendChild() {} };
+const $ = id => document.getElementById(id) || NOEL; // missing element (e.g. stale cached HTML) never crashes the game
 const cv = $("cv"), ctx = cv.getContext("2d"), video = $("cam");
 const rand = (a, b) => a + Math.random() * (b - a);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -121,7 +122,7 @@ $("startBtn").onclick = async () => {
     status("");
     track("start", { cam: settings.cam });
     begin();
-  } catch (e) { status(errText(e)); }
+  } catch (e) { console.error(e); stopCam(); show("menu"); status(errText(e)); }
   $("startBtn").disabled = false;
 };
 $("againBtn").onclick = () => { track("retry"); begin(); };
