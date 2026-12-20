@@ -20,7 +20,9 @@ const TUNE = {
   handMin: 0.08, handMax: 0.3, // good hand size (wrist→knuckle as fraction of screen height)
   lostPause: 0.4,       // seconds without a hand before pausing
   duckRatio: 0.78,      // wire/crow bottom sits at this fraction of your standing knuckle height
-  dogGrace: 5, dogStart: 0.6, dogRamp: 0.03, dogMax: 3.4, gapMax: 8, gapStart: 6, hitPenalty: 2.2,
+  // Treadmill: the belt runs on its own and speeds up; your walking has to keep pace.
+  beltWarmup: 3, beltStart: 1.2, beltRamp: 0.012, beltMax: 3.4, // hand units / s
+  gapMax: 8, gapStart: 6, hitPenalty: 2.2,  // gap = how far back the dog is; falling behind the belt closes it
 };
 
 const NOEL = { style: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, appendChild() {} };
@@ -163,7 +165,7 @@ function cover() {
 let state = "off";       // off | calib | count | run | over
 let hand = null, hs = 0, ground = null, phase = 0, steps = [], cadence = 0, lost = 0;
 let knuck = null, standK = 0.8, standSamples = [], ext = 1, handX = 0;
-let speed = 0, elapsed = 0, gap = 0, scroll = 0, meters = 0, chai = 0, travel = 0, nextAt = 3;
+let speed = 0, belt = 0, elapsed = 0, gap = 0, scroll = 0, meters = 0, chai = 0, travel = 0, nextAt = 3;
 let hits = 0, msgHold = 0, obs = [], fx = [], inv = 0, shake = 0, countdown = 0, calibCount = 0, prevT = 0, lastVT = -1, frame = 0;
 const dbg = {};
 let groundLocked = false, zoneOK = false, zoneHint = "";
@@ -175,7 +177,7 @@ function begin() {
   stepStat = { n: 0, mx: 0, my: 0, xx: 0, xy: 0, yy: 0, ex: 1, ey: 0 };
   groundLocked = false; zoneOK = false;
   state = "calib"; hand = null; hs = 0; ground = null; phase = 0; steps = []; cadence = 0; lost = 0;
-  standSamples = []; standK = 0.8; speed = 0; elapsed = 0; gap = TUNE.gapStart; scroll = 0; meters = 0;
+  standSamples = []; standK = 0.8; speed = 0; belt = 0; elapsed = 0; gap = TUNE.gapStart; scroll = 0; meters = 0;
   chai = 0; hits = 0; travel = 0; nextAt = 3; obs = []; fx = []; inv = 0; shake = 0; calibCount = 0; prevT = 0;
   requestAnimationFrame(loop);
 }
@@ -332,17 +334,20 @@ function update(dt, now) {
   if (!hand) return;
   if (msgHold > 0) msgHold -= dt;
   else if (!zoneOK && (handX < zone().x || handX > zone().x + zone().w)) msg(zoneHint);
-  else if (elapsed > 3 && speed < 0.5) msg("Keep walking!", "The belt only moves when your fingers walk");
+  else if (elapsed > TUNE.beltWarmup && speed < belt * 0.8) msg("Walk faster!", "Keep up with the belt or it carries you to the dog");
   else msg("");
 
   elapsed += dt;
+  // Your walking speed, from step cadence
   const target = Math.min(TUNE.maxSpeed, cadence * TUNE.speedPerStep);
   speed += (target - speed) * Math.min(1, dt * 3);
-  const px = speed * hs * dt;
-  scroll += px; meters += speed * dt * 0.6; travel += speed * dt;
-
-  const dogSpeed = elapsed < TUNE.dogGrace ? 0 : Math.min(TUNE.dogMax, TUNE.dogStart + (elapsed - TUNE.dogGrace) * TUNE.dogRamp);
-  gap = Math.min(TUNE.gapMax, gap + (speed - dogSpeed) * dt * 0.8);
+  // The belt runs whether you walk or not: road and obstacles always come at you at belt speed
+  const beltTarget = Math.min(TUNE.beltMax, TUNE.beltStart + Math.max(0, elapsed - TUNE.beltWarmup) * TUNE.beltRamp);
+  belt = elapsed < TUNE.beltWarmup ? beltTarget * (elapsed / TUNE.beltWarmup) : beltTarget;
+  const px = belt * hs * dt;
+  scroll += px; travel += belt * dt; meters += Math.min(speed, belt) * dt * 0.6;
+  // Walk slower than the belt and it carries you back toward the dog; match or beat it to hold your ground
+  if (elapsed > TUNE.beltWarmup) gap = Math.min(TUNE.gapMax, gap + (speed - belt) * dt * 0.8);
 
   if (travel >= nextAt) { spawn(); travel = 0; nextAt = rand(2.6, 4.6) * Math.max(0.55, 1 - elapsed / 150); }
 
@@ -420,7 +425,7 @@ function drawBelt(g, u) {
   const sp = bh * 1.1, off = ((scroll * d) % sp + sp) % sp;
   ctx.fillStyle = "rgba(255,255,255,.14)";
   for (let x = -off - sp; x < W + sp; x += sp) ctx.fillRect(x, g + 4, sp * 0.42, bh - 8);
-  if (speed > 0.15) {
+  if (belt > 0.15) {
     const cs = sp * 4, co = ((scroll * d) % cs + cs) % cs, a = d * bh * 0.22;
     ctx.strokeStyle = "rgba(255,212,0,.7)"; ctx.lineWidth = 3; ctx.lineCap = "round";
     for (let x = -co - cs; x < W + cs; x += cs) {
@@ -434,7 +439,11 @@ function drawBelt(g, u) {
   for (const x of [bh * 0.6, W - bh * 0.6]) { ctx.beginPath(); ctx.arc(x, g + bh / 2, bh * 0.42, 0, Math.PI * 2); ctx.fill(); }
   if (state === "run") {
     ctx.fillStyle = C.yel; ctx.font = `800 ${Math.round(Math.max(13, bh * 0.5))}px "Baloo 2",sans-serif`;
-    ctx.textAlign = "center"; ctx.fillText(`${(speed * 1.6).toFixed(1)} km/h`, W / 2, g + bh + Math.max(22, bh * 0.9));
+    const ok = speed >= belt * 0.95, y = g + bh + Math.max(22, bh * 0.9);
+    ctx.textAlign = "center";
+    ctx.fillText(`Belt ${(belt * 1.6).toFixed(1)} km/h`, W / 2, y);
+    ctx.fillStyle = ok ? C.teal : C.pink;
+    ctx.fillText(`You ${(speed * 1.6).toFixed(1)} km/h ${ok ? "✓" : "↑"}`, W / 2, y + Math.max(18, bh * 0.7));
   }
 }
 
@@ -583,7 +592,7 @@ function hud() {
   const pct = Math.max(0, Math.min(1, gap / TUNE.gapMax));
   const e = $("hDog"); e.style.width = (pct * 100).toFixed(0) + "%"; e.classList.toggle("near", pct < 0.3);
   if (debugOn) $("frDebug").textContent =
-    `tracker ${SIM ? "sim" : dbg.delegate || "-"}  video ${video.readyState} ${video.videoWidth}x${video.videoHeight}  frames ${dbg.frames || 0}\n${dbg.detectErr ? "detectErr " + dbg.detectErr + "\n" : ""}hand ${hand ? "yes" : "no"}  state ${state}\nstep ${dbg.d ?? "-"}  thr ±${dbg.thr ?? "-"}  steps ${steps.length}\ncadence ${cadence.toFixed(1)}/s  speed ${speed.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
+    `tracker ${SIM ? "sim" : dbg.delegate || "-"}  video ${video.readyState} ${video.videoWidth}x${video.videoHeight}  frames ${dbg.frames || 0}\n${dbg.detectErr ? "detectErr " + dbg.detectErr + "\n" : ""}hand ${hand ? "yes" : "no"}  state ${state}\nstep ${dbg.d ?? "-"}  thr ±${dbg.thr ?? "-"}  steps ${steps.length}\ncadence ${cadence.toFixed(1)}/s  you ${speed.toFixed(2)}  belt ${belt.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
 }
 let debugOn = params.has("debug");
 $("frDebugBtn").onclick = () => { debugOn = !debugOn; $("frDebug").hidden = !debugOn; };
@@ -605,7 +614,8 @@ function simHand(now) {
   const base = gy - sh * u, legLen = u * (0.95 - dk * 0.4);
   const K = { x: cx, y: base - legLen };
   const wr = { x: cx + settings.dir * -0.55 * u, y: K.y - 0.7 * u };
-  const ph = t * Math.PI * 2 * 1.5;
+  if (params.get("sim") !== "still" || state === "calib") simPh += (Math.max(1.5, (belt * 1.08) / (2 * TUNE.speedPerStep)) * Math.PI * 2) * (1 / 60);
+  const ph = simPh;
   const leg = (p, side) => {
     const sw = Math.sin(p) * 0.35 * u * settings.dir, up = Math.max(0, Math.cos(p)) * 0.25 * u;
     const tip = { x: K.x + side * 0.08 * u + sw, y: base - up };
@@ -618,7 +628,7 @@ function simHand(now) {
           { x: K.x + 0.16 * u, y: K.y }, curl(1), curl(2), curl(3),
           { x: K.x + 0.22 * u, y: K.y - 0.02 * u }, curl(1), curl(2), curl(3)];
 }
-let simLift = 0, simDuck = 0;
+let simLift = 0, simDuck = 0, simPh = 0;
 
 // ---------- Loop ----------
 function loop() {

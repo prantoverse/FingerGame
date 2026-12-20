@@ -8,16 +8,16 @@ Runs in the mobile browser. Hand tracking is MediaPipe Hand Landmarker (21 point
 
 | You do | Game does |
 |---|---|
-| Walk index + middle finger on the treadmill belt | The belt and world move (faster cadence = faster run) |
+| Walk index + middle finger on the treadmill belt | Keep pace with the belt (faster cadence = faster walk) |
 | Lift both fingers | Clear bricks and puddles |
 | Curl fingers (knuckles drop) | Duck under wires and crows |
-| Slow down / get hit | The dog closes in. It catches you, game over |
+| Stand still / walk slower than the belt / get hit | The belt carries you back to the dog. It catches you, game over |
 
 Collisions are real: the obstacles sit on the line where your fingertips touch the surface, and hits are tested against your actual fingertip and knuckle positions. There are no gesture buttons.
 
 ## Hand zone + treadmill
 
-A box shows where your hand goes, with a ghost hand and hints (move left/right, closer/back, lower to the belt). Steps only count toward calibration once the hand is in the box. The belt locks to your fingertip height when the countdown starts, and its slats, chevrons and km/h readout move with your walking speed.
+A box shows where your hand goes, with a ghost hand and hints (move left/right, closer/back, lower to the belt). Steps only count toward calibration once the hand is in the box. The belt locks to your fingertip height when the countdown starts. Like a real treadmill it runs on its own, ramping up over time; road and obstacles come at you at belt speed whether you walk or not. The readout shows belt speed vs your walking speed.
 
 ## Desktop → phone handoff
 
