@@ -8,14 +8,17 @@ const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/h
 
 // ---- Tuning (open Debug in-game to see live values) ----
 const TUNE = {
-  stepThresh: 0.14,     // |indexTip.y - middleTip.y| / hs needed to count a step (hysteresis both ways)
+  stepMin: 0.06,        // smallest step swing counted (finger lengths) — lower = more sensitive
+  stepSens: 0.45,       // step threshold as a fraction of your own recent swing (adaptive)
+  stepGapMs: 110,       // ignore steps closer together than this (jitter)
+  stepAvg: 0.06,        // how fast the detector adapts to your angle (per frame)
   cadenceWindow: 1.5,   // seconds of steps averaged into cadence
   speedPerStep: 0.85,   // world speed (hand units / s) per step/s
   maxSpeed: 4.2,
   calibSteps: 6,        // steps needed before countdown
   lostPause: 0.4,       // seconds without a hand before pausing
   duckRatio: 0.78,      // wire/crow bottom sits at this fraction of your standing knuckle height
-  dogStart: 1.1, dogRamp: 0.025, dogMax: 3.4, gapMax: 8, gapStart: 6, hitPenalty: 2.2,
+  dogGrace: 5, dogStart: 0.6, dogRamp: 0.03, dogMax: 3.4, gapMax: 8, gapStart: 6, hitPenalty: 2.2,
 };
 
 const NOEL = { style: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, appendChild() {} };
@@ -161,10 +164,12 @@ let knuck = null, standK = 0.8, standSamples = [], ext = 1, handX = 0;
 let speed = 0, elapsed = 0, gap = 0, scroll = 0, meters = 0, chai = 0, travel = 0, nextAt = 3;
 let hits = 0, msgHold = 0, obs = [], fx = [], inv = 0, shake = 0, countdown = 0, calibCount = 0, prevT = 0, lastVT = -1, frame = 0;
 const dbg = {};
+let stepStat = { n: 0, mx: 0, my: 0, xx: 0, xy: 0, yy: 0, ex: 1, ey: 0 };
 
 function begin() {
   show(null);
   $("hud").hidden = false; $("frDebugBtn").hidden = false;
+  stepStat = { n: 0, mx: 0, my: 0, xx: 0, xy: 0, yy: 0, ex: 1, ey: 0 };
   state = "calib"; hand = null; hs = 0; ground = null; phase = 0; steps = []; cadence = 0; lost = 0;
   standSamples = []; standK = 0.8; speed = 0; elapsed = 0; gap = TUNE.gapStart; scroll = 0; meters = 0;
   chai = 0; hits = 0; travel = 0; nextAt = 3; obs = []; fx = []; inv = 0; shake = 0; calibCount = 0; prevT = 0;
@@ -195,13 +200,29 @@ function senseHand(now) {
   const low = Math.max(iT.y, mT.y);
   if (ground == null) ground = low;
   else ground += (low - ground) * (low > ground ? 0.35 : 0.004);
-  const d = (iT.y - mT.y) / hs;
-  if (phase !== 1 && d > TUNE.stepThresh) { phase = 1; onStep(now); }
-  else if (phase !== -1 && d < -TUNE.stepThresh) { phase = -1; onStep(now); }
+  // Angle-independent step detector: the vector between the two fingertips swings back and
+  // forth as you walk. Track its recent mean + covariance, find the main swing axis (PCA),
+  // and count a step each time it crosses an adaptive threshold on that axis.
+  const len = (dist(P[8], P[5]) + dist(P[12], P[9])) / 2 || hs;
+  const vx = (iT.x - mT.x) / len, vy = (iT.y - mT.y) / len, a = TUNE.stepAvg, S = stepStat;
+  if (S.n++ === 0) { S.mx = vx; S.my = vy; }
+  S.mx += (vx - S.mx) * a; S.my += (vy - S.my) * a;
+  const dx = vx - S.mx, dy = vy - S.my;
+  S.xx += (dx * dx - S.xx) * a; S.xy += (dx * dy - S.xy) * a; S.yy += (dy * dy - S.yy) * a;
+  const th2 = 0.5 * Math.atan2(2 * S.xy, S.xx - S.yy);
+  let ex = Math.cos(th2), ey = Math.sin(th2);
+  if (ex * S.ex + ey * S.ey < 0) { ex = -ex; ey = -ey; }
+  S.ex = ex; S.ey = ey;
+  const lam = (S.xx + S.yy) / 2 + Math.sqrt(((S.xx - S.yy) / 2) ** 2 + S.xy ** 2);
+  const sig = dx * ex + dy * ey, thr = Math.max(TUNE.stepMin, TUNE.stepSens * Math.sqrt(lam));
+  const okGap = now - (steps[steps.length - 1] || 0) > TUNE.stepGapMs;
+  if (phase !== 1 && sig > thr) { phase = 1; if (okGap) onStep(now); }
+  else if (phase !== -1 && sig < -thr) { phase = -1; if (okGap) onStep(now); }
+  const d = sig; dbg.thr = thr.toFixed(3);
   handX = (iT.x + mT.x) / 2;
   knuck = avg(P[5], P[9], P[13]);
   ext = (dist(P[8], P[5]) + dist(P[12], P[9])) / 2 / hs;
-  Object.assign(dbg, { d: d.toFixed(2), hs: hs.toFixed(0), ext: ext.toFixed(2), knuckH: ((ground - knuck.y) / hs).toFixed(2) });
+  Object.assign(dbg, { d: d.toFixed(3), hs: hs.toFixed(0), ext: ext.toFixed(2), knuckH: ((ground - knuck.y) / hs).toFixed(2) });
 }
 
 // ---------- Obstacles ----------
@@ -292,7 +313,7 @@ function update(dt, now) {
   const px = speed * hs * dt;
   scroll += px; meters += speed * dt * 0.6; travel += speed * dt;
 
-  const dogSpeed = Math.min(TUNE.dogMax, TUNE.dogStart + elapsed * TUNE.dogRamp);
+  const dogSpeed = elapsed < TUNE.dogGrace ? 0 : Math.min(TUNE.dogMax, TUNE.dogStart + (elapsed - TUNE.dogGrace) * TUNE.dogRamp);
   gap = Math.min(TUNE.gapMax, gap + (speed - dogSpeed) * dt * 0.8);
 
   if (travel >= nextAt) { spawn(); travel = 0; nextAt = rand(2.6, 4.6) * Math.max(0.55, 1 - elapsed / 150); }
@@ -495,7 +516,7 @@ function hud() {
   const pct = Math.max(0, Math.min(1, gap / TUNE.gapMax));
   const e = $("hDog"); e.style.width = (pct * 100).toFixed(0) + "%"; e.classList.toggle("near", pct < 0.3);
   if (debugOn) $("frDebug").textContent =
-    `tracker ${SIM ? "sim" : dbg.delegate || "-"}  video ${video.readyState} ${video.videoWidth}x${video.videoHeight}  frames ${dbg.frames || 0}\n${dbg.detectErr ? "detectErr " + dbg.detectErr + "\n" : ""}hand ${hand ? "yes" : "no"}  state ${state}\nstep d ${dbg.d ?? "-"}  (±${TUNE.stepThresh})\ncadence ${cadence.toFixed(1)}/s  speed ${speed.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
+    `tracker ${SIM ? "sim" : dbg.delegate || "-"}  video ${video.readyState} ${video.videoWidth}x${video.videoHeight}  frames ${dbg.frames || 0}\n${dbg.detectErr ? "detectErr " + dbg.detectErr + "\n" : ""}hand ${hand ? "yes" : "no"}  state ${state}\nstep ${dbg.d ?? "-"}  thr ±${dbg.thr ?? "-"}  steps ${steps.length}\ncadence ${cadence.toFixed(1)}/s  speed ${speed.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
 }
 let debugOn = params.has("debug");
 $("frDebugBtn").onclick = () => { debugOn = !debugOn; $("frDebug").hidden = !debugOn; };

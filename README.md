@@ -45,7 +45,7 @@ Tracking: `game.js` calls `track(name, data)` for visit (device: mobile/desktop,
 
 Everything lives in `TUNE` at the top of `game.js`. Open Debug while you play:
 
-- `step d`: vertical gap between the two fingertips, in hand units. It must swing past ±`stepThresh` to count a step. If steps don't register, lower it; if jitter counts as steps, raise it.
+- `step` / `thr`: the fingertip swing on its main axis (in finger lengths) and the adaptive threshold it must cross. The detector learns your camera angle in about a second. If steps don't register, lower `stepSens` or `stepMin`; if jitter counts as steps, raise `stepMin`.
 - `knuckle h` / `stand`: knuckle height while walking, calibrated during the first steps. The duck line is `stand × duckRatio`.
 
 ## Files
