@@ -126,7 +126,7 @@ $("startBtn").onclick = async () => {
 };
 $("againBtn").onclick = () => { track("retry"); begin(); };
 $("menuBtn").onclick = () => { stopCam(); show("menu"); };
-function stopCam() { state = "off"; stream?.getTracks().forEach(t => t.stop()); stream = null; $("hud").hidden = true; $("dbgBtn").hidden = true; msg(""); }
+function stopCam() { state = "off"; stream?.getTracks().forEach(t => t.stop()); stream = null; $("hud").hidden = true; $("frDebugBtn").hidden = true; msg(""); }
 
 // ---------- Canvas ----------
 let W = 0, H = 0, dpr = 1;
@@ -154,7 +154,7 @@ const dbg = {};
 
 function begin() {
   show(null);
-  $("hud").hidden = false; $("dbgBtn").hidden = false;
+  $("hud").hidden = false; $("frDebugBtn").hidden = false;
   state = "calib"; hand = null; hs = 0; ground = null; phase = 0; steps = []; cadence = 0; lost = 0;
   standSamples = []; standK = 0.8; speed = 0; elapsed = 0; gap = TUNE.gapStart; scroll = 0; meters = 0;
   chai = 0; hits = 0; travel = 0; nextAt = 3; obs = []; fx = []; inv = 0; shake = 0; calibCount = 0; prevT = 0;
@@ -484,12 +484,12 @@ function hud() {
   $("hChai").textContent = "Chai " + chai;
   const pct = Math.max(0, Math.min(1, gap / TUNE.gapMax));
   const e = $("hDog"); e.style.width = (pct * 100).toFixed(0) + "%"; e.classList.toggle("near", pct < 0.3);
-  if (debugOn) $("dbg").textContent =
+  if (debugOn) $("frDebug").textContent =
     `hand ${hand ? "yes" : "no"}  state ${state}\nstep d ${dbg.d ?? "-"}  (±${TUNE.stepThresh})\ncadence ${cadence.toFixed(1)}/s  speed ${speed.toFixed(2)}\nhs ${dbg.hs ?? "-"}px  ext ${dbg.ext ?? "-"}\nknuckle h ${dbg.knuckH ?? "-"}  stand ${standK.toFixed(2)}\ndog gap ${gap.toFixed(1)}  hits ${hits}  obs ${obs.map(o => o.type[0]).join('')}`;
 }
 let debugOn = params.has("debug");
-$("dbgBtn").onclick = () => { debugOn = !debugOn; $("dbg").hidden = !debugOn; };
-$("dbg").hidden = !debugOn;
+$("frDebugBtn").onclick = () => { debugOn = !debugOn; $("frDebug").hidden = !debugOn; };
+$("frDebug").hidden = !debugOn;
 
 
 // ---------- Sim mode (?sim): a fake hand that walks, jumps and ducks on its own ----------
